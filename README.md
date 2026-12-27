@@ -22,7 +22,7 @@ ABES Engineering College clubs and departments need a centralized, secure worksp
 **Implemented Must-Have Features:**
 - **Tenant Signup & RBAC:** Users create a `club` or `department` tenant (becoming `owner`) or join an existing tenant with an 8-character invite code (becoming `member`); owners can regenerate invite codes. Includes email verification enforcement and password reset (`/reset-password`).
 - **Private Cloud Object Storage:** Files are buffered in memory via `multer.memoryStorage()` and persisted to a private Supabase Storage bucket (`campusdrive-vault`)—never written to the Node.js server disk.
-- **Strict Tenant Isolation:** Every API request verifies both the Supabase Auth JWT (`requireAuth`) and membership in `tenant_members` (`requireTenantMember`), reinforced by non-recursive PostgreSQL Row-Level Security (RLS) on all 8 tables and `storage.objects`. Cross-tenant access returns `403 TENANT_ACCESS_DENIED`.
+- **Strict Tenant Isolation:** Authenticated requests verify the Supabase Auth JWT (`requireAuth`), and tenant-scoped requests also verify membership in `tenant_members` (`requireTenantMember`). The backend uses the service role key, which bypasses Row-Level Security (RLS), so these checks and tenant-filtered queries enforce isolation in the API. RLS protects direct client access. Public share routes are authorised by the share token.
 - **15 MB Measured Quota:** Uploads that would cross `15 MB` are rejected with HTTP `413 QUOTA_EXCEEDED` and exact byte counts (`usedBytes`, `quotaBytes`, `incomingBytes`, `remainingBytes`, `excessBytes`). Deleting a file reclaims unreferenced blobs and frees quota immediately.
 - **File Versioning (Latest 3 Kept):** Re-uploading an existing filename increments the version (`v1`, `v2`, `v3`, ...), allows viewing and restoring prior versions, and automatically prunes versions beyond the latest `3` from PostgreSQL and Supabase Storage.
 - **10-Minute Expiring Share Links:** Generates public `/s/:token` links expiring after `10 minutes`. Expired or revoked tokens return HTTP `410 GONE` (`SHARE_EXPIRED`); unknown tokens return `404 SHARE_NOT_FOUND`.
@@ -53,54 +53,43 @@ All hackathon parameters live in a single source-of-truth config file: [`backend
 Diagram source & exported submission artifacts: [`docs/architecture-diagram.mmd`](docs/architecture-diagram.mmd), [`docs/architecture-diagram.png`](docs/architecture-diagram.png), and [`docs/architecture-diagram.pdf`](docs/architecture-diagram.pdf). Deep dive: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ```mermaid
-flowchart TB
-  subgraph Client["Client Layer - Vercel Hobby (Edge CDN / Static SPA)"]
-    Browser["User Browser - React 19 + Vite SPA (vercel.json)"]
-    PublicUser["Anonymous Recipient Browser (/share/:token or /s/:token)"]
+flowchart LR
+  User["Browser<br/>owner, member, link visitor"]
+
+  subgraph Vercel["Vercel (PaaS)"]
+    UI["React + Vite frontend"]
   end
 
-  subgraph Backend["Application Layer - Render Free (Stateless Node.js 22 PaaS)"]
-    API["Express API Server (backend/src/app.js)"]
-    Health["GET /health and GET /api/config (systemConfig.js)"]
-    AuthMW["Auth Middleware (requireAuth - Bearer JWT)"]
-    TenantMW["Tenant Middleware (requireTenantMember - X-Tenant-Id)"]
-    MemUpload["Multer memoryStorage() + Magic-Byte Validator + SHA-256 Hash"]
-    Services["Stateless Services (tenant, file, version, share, storage, activity)"]
+  subgraph Render["Render (PaaS)"]
+    API["Stateless Express API<br/>login and tenant checks<br/>type, quota, versions, sharing<br/>GET /health"]
   end
 
-  subgraph Supabase["Managed Cloud Platform - Supabase Free (DBaaS / IDaaS / Object Storage)"]
-    SupaAuth["Supabase Auth (JWT Identity Provider)"]
-    SupaDB["Supabase PostgreSQL (8 Tables + Non-Recursive RLS + Atomic RPCs)"]
-    SupaStorage["Private Supabase Storage Bucket: campusdrive-vault"]
+  subgraph Supabase["Supabase (managed cloud services)"]
+    Auth["Auth"]
+    DB[("PostgreSQL<br/>metadata, quota, logs")]
+    Store[("Private Storage bucket<br/>campusdrive-vault")]
   end
 
-  Browser -->|"HTTPS + Bearer JWT + X-Tenant-Id"| API
-  PublicUser -->|"HTTPS GET /s/:token and /s/:token/meta"| API
-
-  API --> Health
-  API --> AuthMW
-  AuthMW -->|"Verify JWT via getUser(token)"| SupaAuth
-  AuthMW --> TenantMW
-  TenantMW -->|"Verify membership in tenant_members"| SupaDB
-  TenantMW --> MemUpload
-  MemUpload --> Services
-
-  Services -->|"RPC: quota check, version prune, delete reclaim"| SupaDB
-  Services -->|"Upload buffer, delete unreferenced blobs, 60s signed URLs"| SupaStorage
-
-  Browser -.->|"Direct browser download/preview via 60s Signed URL"| SupaStorage
-  PublicUser -.->|"302 Redirect to 60s Signed URL (or 410 SHARE_EXPIRED)"| SupaStorage
+  User -->|"1. load app"| UI
+  User -->|"2. sign in, get JWT"| Auth
+  User -->|"3. REST call with JWT and X-Tenant-Id"| API
+  API -->|"verify JWT"| Auth
+  API -->|"membership, metadata, RPCs"| DB
+  API -->|"upload, delete, sign URL"| Store
+  User -.->|"download or preview via 60s signed URL"| Store
 ```
+
+Share links: `GET /s/{token}` needs no login. The API returns 410 if the link has expired, otherwise it redirects to a short-lived signed URL.
 
 ### Cloud Layers, Hosting & Service Models
 
 | Layer | Where It Runs | Service Model | Why This Model & Stack Choice |
 | :--- | :--- | :--- | :--- |
-| **Frontend (UI)** | **Vercel Hobby** (`frontend/`, built to `frontend/dist`) | **SaaS / PaaS Static Edge Hosting** | Serves the React 19 + Vite 6 SPA globally with HTTPS and `vercel.json` SPA rewrites (`/(.*) -> /index.html`), requiring zero server management. |
+| **Frontend (UI)** | **Vercel Hobby** (`frontend/`, built to `frontend/dist`) | **PaaS** | Builds and hosts the React 19 + Vite 6 SPA with HTTPS and SPA rewrites, with no servers to manage. |
 | **Backend (API)** | **Render Free** (`backend/src/server.js`, Node.js 22 + Express 4) | **PaaS (Stateless Web Container)** | Runs REST routing, `multer.memoryStorage()`, magic-byte checks, and SHA-256 hashing without VM administration. Stateless design guarantees zero data loss when Render sleeps or restarts containers. |
 | **Database** | **Supabase Free** (PostgreSQL + 3 SQL migrations) | **DBaaS / PaaS** | Persists all 8 multi-tenant tables, B-tree indexes, non-recursive RLS (`private.is_tenant_member`), and atomic PL/pgSQL RPCs (`FOR UPDATE` quota locking, version pruning). Avoids Render Free Postgres's 30-day expiry. |
-| **Object Storage** | **Supabase Storage** (`campusdrive-vault` private bucket) | **Cloud Object Storage (IaaS-backed SaaS)** | Stores deduplicated content-addressed blobs (`<tenant_id>/blobs/<sha256>.<ext>`) outside the app server and serves 60-second signed URLs directly to browsers. |
-| **Authentication** | **Supabase Auth** | **IDaaS / SaaS** | Manages signup/login and JWT issuance; backend verifies tokens via `supabaseAdmin.auth.getUser(token)`. |
+| **Object Storage** | **Supabase Storage** (`campusdrive-vault` private bucket) | **PaaS (managed storage service)** | Stores deduplicated blobs (`<tenant_id>/blobs/<sha256>.<ext>`) off the app server and serves them through 60-second signed URLs. |
+| **Authentication** | **Supabase Auth** | **PaaS (managed identity service)** | Handles signup, login and JWT issuance; the backend verifies tokens with `supabaseAdmin.auth.getUser(token)`. |
 
 ### Tech Stack Summary
 - **Frontend:** React 19, Vite 6, React Router DOM 7, `@supabase/supabase-js`, `lucide-react`, custom glassmorphic CSS (`frontend/src/styles/glass.css`)
@@ -118,7 +107,7 @@ Every cloud platform in CampusDrive runs strictly on a free, student-accessible 
 | :--- | :--- | :--- | :--- |
 | **Vercel** | **Hobby** (Free) | ~100 GB bandwidth & 100k function invocations/month | Pauses over limit; never auto-billed. |
 | **Render** | **Free** Web Service | 750 instance hours/month | Sleeps after 15 min idle (~30–50s cold wake); ephemeral local disk unused. |
-| **Supabase** | **Free** Plan | 500 MB PostgreSQL, 1 GB Storage, 5 GB egress, 50k MAUs | Pauses after 7 days of inactivity; open `/api/auth/me` periodically. |
+| **Supabase** | **Free** Plan | 500 MB PostgreSQL, 1 GB Storage, 5 GB egress, 50k MAUs | Pauses after 7 days of inactivity; sign in to the app every few days. |
 | **Brevo** *(optional)* | **Free** Transactional SMTP | 300 transactional emails/day (signup verification & password reset) | Optional Custom SMTP in Supabase Auth to avoid Supabase's default 2/hr email cap. |
 | **GitHub** | **Free** (Public Repo + Actions) | Unlimited public repos, 2,000 CI minutes/month | Runs `.github/workflows/ci.yml` secret scan, tests, and build. |
 
@@ -134,15 +123,15 @@ If all **800 ABES students** use CampusDrive concurrently (for example, submitti
 1. **Render Free Single-Instance CPU, RAM (512 MB), and In-Process Lock:**
    - Every upload holds the entire file in RAM via `multer.memoryStorage()`. If 50 students upload 10 MB files simultaneously, Node.js heap/buffer memory exceeds **512 MB** and the container OOM-restarts.
    - `fileService.js` uses an in-process `tenantLocks` `Map` alongside PostgreSQL `FOR UPDATE`. Within one club, uploads queue serially; across multiple instances, the in-process map no longer coordinates across nodes (though PostgreSQL `FOR UPDATE` still preserves quota correctness).
-2. **Supabase Free Connection Pool & 5 GB Egress:**
-   - Direct Postgres connections can saturate under 800 simultaneous auth/query bursts, and downloading large files repeatedly can approach the 5 GB/month egress cap.
+2. **Supabase Free Limits and 5 GB Egress:**
+   - The backend reaches the database and Auth through Supabase's HTTP APIs, so a burst of 800 users can hit rate or compute limits. Repeated large downloads can use up the 5 GB monthly egress, and total storage is capped at 1 GB.
 3. **Render Cold-Start Latency:**
    - If the Render container is asleep, the first burst of 800 requests stalls for ~30–50 seconds while Node boots.
 
 ### How Cloud Elasticity & Architectural Upgrades Handle 800+ Users
-1. **Horizontal Stateless Elasticity:** Because CampusDrive stores zero state on local disk or in long-lived server memory, a PaaS autoscaler (or serverless functions) can spin up **N stateless API instances** behind a load balancer. Cross-instance quota integrity remains safe because `check_tenant_quota_for_blob` locks the tenant row in PostgreSQL using `SELECT ... FOR UPDATE`.
+1. **Horizontal Stateless Elasticity:** Files and data live in Supabase, so more API instances can run behind a load balancer (this needs a plan beyond Render Free). The database row lock (`SELECT ... FOR UPDATE`) protects the quota across instances.
 2. **Direct-to-Storage Presigned Uploads:** Moving file bytes off the Express server—where the API validates metadata/quota and issues a **presigned upload URL** directly to Supabase Storage (or S3)—removes the 512 MB RAM bottleneck from the API tier completely.
-3. **Supavisor Connection Pooling & Edge Caching:** Routing backend database traffic through Supabase's **Supavisor** transaction pooler prevents connection exhaustion, while CDN caching on static Vercel assets and `GET /api/config` absorbs read spikes.
+3. **Caching and a Larger Database Tier:** The CDN serves static Vercel assets, caching `GET /api/config` reduces repeat calls, and a larger Supabase compute tier would handle more requests.
 
 ### Current Limitations & Future Improvements
 - **Limitations:** Render Free sleeps after 15 minutes idle; Supabase Free pauses after 7 days idle; DOCX files do not render inline previews (download only); optional AI PDF summarization (`HF_API_TOKEN`) is wired only as schema/env placeholders (`ai_tags`, `ai_summary`) and is not yet implemented as a service.
@@ -244,7 +233,7 @@ All automated suites pass locally using mocked Supabase/fetch layers:
 | :--- | :--- |
 | **Live Demo (Vercel Frontend)** | `[PENDING DEPLOYMENT — e.g. https://campusdrive.vercel.app]` |
 | **Backend Health Endpoint (`/health`)** | `[PENDING DEPLOYMENT — e.g. https://campusdrive-api.onrender.com/health]` |
-| **Public GitHub Repository** | `[PENDING GITHUB REPO URL]` |
+| **Public GitHub Repository** | https://github.com/shreyaa1212aly/CampusDrive |
 | **Demo Video (2–3 min, Unlisted YouTube / Drive)** | `[PENDING DEMO VIDEO URL]` |
 | **Architecture Diagram (PNG / PDF)** | [`docs/architecture-diagram.png`](docs/architecture-diagram.png) · [`docs/architecture-diagram.pdf`](docs/architecture-diagram.pdf) · Source: [`docs/architecture-diagram.mmd`](docs/architecture-diagram.mmd) |
 | **Submission Checklist & Demo Script** | [`docs/SUBMISSION_CHECKLIST.md`](docs/SUBMISSION_CHECKLIST.md) · [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) |
@@ -256,4 +245,4 @@ All automated suites pass locally using mocked Supabase/fetch layers:
 I declare that **CampusDrive** is my own individual work completed for **Cloud Hackathon 2026 (Fundamental Cloud Computing — 25VA302)**, and that I can explain every file, database policy, and cloud architecture decision in the repository.
 
 **AI Tools Used (Declared Transparently):**
-- **AI Coding & Review Assistants (including Antigravity):** Used for architecture review, defect fixing, backend/frontend scaffolding, SQL migration drafting, mocked test creation, and documentation. Outputs were verified via automated local mocked tests (`node --test`, Vitest, `vite build`); human review and sign-off remain required for security, database permissions/RLS, and live deployment decisions.
+- **AI Coding & Review Assistants (Antigravity, Claude):** Used for architecture review and diagrams, defect fixing, backend/frontend scaffolding, SQL migration drafting, mocked test creation, and documentation. Outputs were checked with local mocked tests (`node --test`, Vitest, `vite build`); human review is still required for security, database permissions/RLS, and deployment decisions.
