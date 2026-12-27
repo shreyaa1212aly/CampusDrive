@@ -37,9 +37,19 @@ export function ShareLinkModal({ file, open, onClose, onShared }) {
 
   const dialogRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const onSharedRef = useRef(onShared);
+  const addToastRef = useRef(addToast);
   const titleId = useId();
   const pageUrlInputId = useId();
   const apiUrlInputId = useId();
+
+  useEffect(() => {
+    onSharedRef.current = onShared;
+  }, [onShared]);
+
+  useEffect(() => {
+    addToastRef.current = addToast;
+  }, [addToast]);
 
   const shareMinutes = systemConfig?.shareExpiryMinutes ?? 10;
 
@@ -57,12 +67,12 @@ export function ShareLinkModal({ file, open, onClose, onShared }) {
         if (isCancelled()) return;
         setShareResult(result);
         setNowMs(Date.now());
-        onShared?.(result);
+        onSharedRef.current?.(result);
       } catch (err) {
         if (isCancelled()) return;
         const message = err?.message || 'Unable to create share link.';
         setError(message);
-        addToast({
+        addToastRef.current?.({
           type: 'error',
           title: 'Share link failed',
           message
@@ -73,7 +83,7 @@ export function ShareLinkModal({ file, open, onClose, onShared }) {
         }
       }
     },
-    [file?.id, token, activeTenantId, onShared, addToast]
+    [file?.id, token, activeTenantId]
   );
 
   // Sync open prop with native <dialog>.showModal() / close()

@@ -520,12 +520,50 @@ test('Wave 2: valid/invalid content validation, deduplication, 4th-version pruni
     });
     assert.equal(upDocx.status, 201);
 
-    // 3. Cross-tenant isolation: Tenant B cannot download, list versions, restore, share, or delete Tenant A's file
+    // 2b. Inline preview endpoint: PDF/PNG return 200 with previewUrl; DOCX returns 400 PREVIEW_UNSUPPORTED
+    const previewPdf = await apiJson(srv.baseUrl, `/api/files/${fileId}/preview`, {
+      token: 'token-a',
+      tenantId: tenantA
+    });
+    assert.equal(previewPdf.status, 200);
+    assert.ok(previewPdf.data.previewUrl.includes('https://storage.example/'));
+    assert.equal(previewPdf.data.mimeType, 'application/pdf');
+    assert.equal(previewPdf.data.fileName, 'handbook.pdf');
+
+    const previewPng = await apiJson(srv.baseUrl, `/api/files/${upPng.data.file.id}/preview`, {
+      token: 'token-a',
+      tenantId: tenantA
+    });
+    assert.equal(previewPng.status, 200);
+    assert.ok(previewPng.data.previewUrl.includes('https://storage.example/'));
+    assert.equal(previewPng.data.mimeType, 'image/png');
+
+    const previewDocx = await apiJson(srv.baseUrl, `/api/files/${upDocx.data.file.id}/preview`, {
+      token: 'token-a',
+      tenantId: tenantA
+    });
+    assert.equal(previewDocx.status, 400);
+    assert.equal(previewDocx.data.code, 'PREVIEW_UNSUPPORTED');
+
+    // 3. Cross-tenant isolation: Tenant B cannot download, preview, list versions, restore, share, delete, or list shares for Tenant A
     const crossDownload = await apiJson(srv.baseUrl, `/api/files/${fileId}/download`, {
       token: 'token-b',
       tenantId: tenantB
     });
     assert.equal(crossDownload.status, 404);
+
+    const crossPreviewOwnTenant = await apiJson(srv.baseUrl, `/api/files/${fileId}/preview`, {
+      token: 'token-b',
+      tenantId: tenantB
+    });
+    assert.equal(crossPreviewOwnTenant.status, 404);
+
+    const crossPreviewForeignHeader = await apiJson(srv.baseUrl, `/api/files/${fileId}/preview`, {
+      token: 'token-b',
+      tenantId: tenantA
+    });
+    assert.equal(crossPreviewForeignHeader.status, 403);
+    assert.equal(crossPreviewForeignHeader.data.code, 'TENANT_ACCESS_DENIED');
 
     const crossHeader = await apiJson(srv.baseUrl, `/api/files/${fileId}/versions`, {
       token: 'token-b',
@@ -533,6 +571,59 @@ test('Wave 2: valid/invalid content validation, deduplication, 4th-version pruni
     });
     assert.equal(crossHeader.status, 403);
     assert.equal(crossHeader.data.code, 'TENANT_ACCESS_DENIED');
+
+    const crossRestoreOwnTenant = await apiJson(srv.baseUrl, `/api/files/${fileId}/restore`, {
+      method: 'POST',
+      token: 'token-b',
+      tenantId: tenantB,
+      body: { versionId: upPdf.data.version.id }
+    });
+    assert.equal(crossRestoreOwnTenant.status, 404);
+
+    const crossRestoreForeignHeader = await apiJson(srv.baseUrl, `/api/files/${fileId}/restore`, {
+      method: 'POST',
+      token: 'token-b',
+      tenantId: tenantA,
+      body: { versionId: upPdf.data.version.id }
+    });
+    assert.equal(crossRestoreForeignHeader.status, 403);
+    assert.equal(crossRestoreForeignHeader.data.code, 'TENANT_ACCESS_DENIED');
+
+    const crossShareOwnTenant = await apiJson(srv.baseUrl, `/api/files/${fileId}/share`, {
+      method: 'POST',
+      token: 'token-b',
+      tenantId: tenantB
+    });
+    assert.equal(crossShareOwnTenant.status, 404);
+
+    const crossShareForeignHeader = await apiJson(srv.baseUrl, `/api/files/${fileId}/share`, {
+      method: 'POST',
+      token: 'token-b',
+      tenantId: tenantA
+    });
+    assert.equal(crossShareForeignHeader.status, 403);
+    assert.equal(crossShareForeignHeader.data.code, 'TENANT_ACCESS_DENIED');
+
+    const crossDeleteOwnTenant = await apiJson(srv.baseUrl, `/api/files/${fileId}`, {
+      method: 'DELETE',
+      token: 'token-b',
+      tenantId: tenantB
+    });
+    assert.equal(crossDeleteOwnTenant.status, 404);
+
+    const crossDeleteForeignHeader = await apiJson(srv.baseUrl, `/api/files/${fileId}`, {
+      method: 'DELETE',
+      token: 'token-b',
+      tenantId: tenantA
+    });
+    assert.equal(crossDeleteForeignHeader.status, 403);
+    assert.equal(crossDeleteForeignHeader.data.code, 'TENANT_ACCESS_DENIED');
+
+    const crossTenantShares = await apiJson(srv.baseUrl, `/api/tenants/${tenantA}/shares`, {
+      token: 'token-b'
+    });
+    assert.equal(crossTenantShares.status, 403);
+    assert.equal(crossTenantShares.data.code, 'TENANT_ACCESS_DENIED');
 
     // 4. Deduplication: upload identical PDF bytes as 'handbook-copy.pdf'
     const uploadsBeforeDedup = srv.mockSupabase.getStats().uploadCalls;

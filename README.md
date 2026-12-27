@@ -119,7 +119,7 @@ Every cloud platform in CampusDrive runs strictly on a free, student-accessible 
 | **Vercel** | **Hobby** (Free) | ~100 GB bandwidth & 100k function invocations/month | Pauses over limit; never auto-billed. |
 | **Render** | **Free** Web Service | 750 instance hours/month | Sleeps after 15 min idle (~30–50s cold wake); ephemeral local disk unused. |
 | **Supabase** | **Free** Plan | 500 MB PostgreSQL, 1 GB Storage, 5 GB egress, 50k MAUs | Pauses after 7 days of inactivity; open `/api/auth/me` periodically. |
-| **Brevo** | **Free** Transactional SMTP | 300 transactional emails/day (signup verification & password reset) | Used as Custom SMTP in Supabase Auth so email confirmation avoids Supabase's 2/hr default cap. |
+| **Brevo** *(optional)* | **Free** Transactional SMTP | 300 transactional emails/day (signup verification & password reset) | Optional Custom SMTP in Supabase Auth to avoid Supabase's default 2/hr email cap. |
 | **GitHub** | **Free** (Public Repo + Actions) | Unlimited public repos, 2,000 CI minutes/month | Runs `.github/workflows/ci.yml` secret scan, tests, and build. |
 
 **Confirmation:** **No credit card or debit card was entered on any platform, and no paid or pay-as-you-go plan was started.**
@@ -172,10 +172,20 @@ If all **800 ABES students** use CampusDrive concurrently (for example, submitti
 6. **Run Automated Tests & Production Build:**
    ```bash
    npm run test:backend    # Node --test (9 mocked integration/unit tests)
-   npm run test:frontend   # Vitest + RTL (36 mocked component tests)
+   npm run test:frontend   # Vitest + RTL (39 mocked component tests)
    npm run build:frontend  # Vite production bundle -> frontend/dist
-   npm run test:e2e        # Playwright browser E2E (14 mocked API/Auth tests)
+   npm run test:e2e        # Playwright browser E2E (14 mocked API/Auth tests prepared)
    ```
+
+### Evaluator Instructions
+- **Once live URLs are populated (Section 7):**
+  1. Open the Render `/health` URL first (allow ~30–50s if Render Free is waking from 15-min idle sleep) and confirm `{ "roll_no": "2500321540179", "problem": 3, "commit": "<sha>" }`, then inspect `/api/config` (`15 MB`, `10 min`, `3` versions).
+  2. Open the Vercel frontend URL, register/sign in with two accounts (Owner + Member), create a workspace, copy the 8-character invite code, and join as Member with the second account.
+  3. On `/files`, test rejecting a spoofed/unsupported file (magic-byte check), upload a valid PDF/PNG/JPG/DOCX, re-upload identical content to confirm SHA-256 deduplication, and verify `413 QUOTA_EXCEEDED` on an upload exceeding `15 MB`.
+  4. Upload 4 versions of the same filename to confirm only the latest `3` remain, restore a prior version, and preview a PDF/image inline.
+  5. Generate a `10-minute` share link, open `/share/:token` in an incognito window to download without login, then delete the file to confirm immediate quota reclamation and audit entries on `/activity`.
+- **Offline / Local Mocked Verification (works without live Supabase credentials):**
+  Run `npm run test:backend`, `npm run test:frontend`, and `npm run build:frontend`. (All suites mock Supabase/fetch; see Testing & Verification Status below for live DB blocker details.)
 
 ### Environment Variable Names (from `.env.example`)
 *Note: Only variable names are listed below—never store secrets in Git.*
@@ -221,10 +231,10 @@ Authenticated routes require `Authorization: Bearer <supabase_access_token>`. Te
 ### Testing & Verification Status
 All automated suites pass locally using mocked Supabase/fetch layers:
 - **Backend (`npm run test:backend`):** **9 / 9 tests passed** across `backend/tests/` (`authTenant.test.js`, `storageMigrations.test.js`, `systemConfig.test.js`, `wave2VaultSharing.test.js`) using mocked Supabase admin clients (`node --test`).
-- **Frontend (`npm run test:frontend`):** **9 test files / 36 tests passed** across `frontend/tests/` using Vitest, React Testing Library, jsdom, and mocked `fetch`/Supabase clients.
+- **Frontend (`npm run test:frontend`):** **9 test files / 39 tests passed** across `frontend/tests/` using Vitest, React Testing Library, jsdom, and mocked `fetch`/Supabase clients.
 - **Frontend Production Build (`npm run build:frontend`):** **Passed** (`vite build` -> `frontend/dist`).
-- **Browser E2E (`npm run test:e2e`):** **14 / 14 tests passed** via Playwright Edge (`e2e/campusdrive.spec.js`) against a mocked API/Auth server (`e2e/mockServer.js`).
-- **Live Integration Status:** Live Supabase signup and email confirmation (`nuwtuyzaxnxctkosvlxr`) are verified, while live `/api/auth/me` and file/tenant database queries remain **blocked by Postgres error `42501` (insufficient table/schema grants)** until the `GRANT` block in `supabase/migrations/002_rls_policies.sql` is executed in Supabase SQL Editor. Cloud deployment to **Render** and **Vercel** is also pending (follow [`DEPLOYMENT.md`](DEPLOYMENT.md)).
+- **Browser E2E (`npm run test:e2e`):** **Mocked suite prepared** — 14 Playwright tests in `e2e/campusdrive.spec.js` against a mocked API/Auth server (`e2e/mockServer.js`).
+- **Live Integration Status:** Live Supabase signup and email confirmation (`nuwtuyzaxnxctkosvlxr`) are verified, while live `/api/auth/me` and file/tenant database queries remain **blocked by Postgres error `42501` (insufficient table/schema grants)** pending maintainer execution of the `GRANT` block in `supabase/migrations/002_rls_policies.sql` (Section 1B) and runtime `SUPABASE_SERVICE_ROLE_KEY` verification. Cloud deployment to **Render** and **Vercel** is also pending (follow [`DEPLOYMENT.md`](DEPLOYMENT.md)).
 
 ---
 
@@ -237,6 +247,7 @@ All automated suites pass locally using mocked Supabase/fetch layers:
 | **Public GitHub Repository** | `[PENDING GITHUB REPO URL]` |
 | **Demo Video (2–3 min, Unlisted YouTube / Drive)** | `[PENDING DEMO VIDEO URL]` |
 | **Architecture Diagram (PNG / PDF)** | [`docs/architecture-diagram.png`](docs/architecture-diagram.png) · [`docs/architecture-diagram.pdf`](docs/architecture-diagram.pdf) · Source: [`docs/architecture-diagram.mmd`](docs/architecture-diagram.mmd) |
+| **Submission Checklist & Demo Script** | [`docs/SUBMISSION_CHECKLIST.md`](docs/SUBMISSION_CHECKLIST.md) · [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) |
 
 ---
 
@@ -245,4 +256,4 @@ All automated suites pass locally using mocked Supabase/fetch layers:
 I declare that **CampusDrive** is my own individual work completed for **Cloud Hackathon 2026 (Fundamental Cloud Computing — 25VA302)**, and that I can explain every file, database policy, and cloud architecture decision in the repository.
 
 **AI Tools Used (Declared Transparently):**
-- **Antigravity AI Coding Assistant:** Used for architectural planning, backend/frontend code scaffolding, SQL migration drafting, mocked test suite generation, and documentation formatting, with all implementation reviewed and verified against Problem 3 specifications.
+- **AI Coding & Review Assistants (including Antigravity):** Used for architecture review, defect fixing, backend/frontend scaffolding, SQL migration drafting, mocked test creation, and documentation. Outputs were verified via automated local mocked tests (`node --test`, Vitest, `vite build`); human review and sign-off remain required for security, database permissions/RLS, and live deployment decisions.

@@ -73,7 +73,7 @@
 | `SUPABASE_ANON_KEY` | `<your-supabase-anon-key>` | No |
 | `SUPABASE_SERVICE_ROLE_KEY` | `<your-supabase-service-role-key>` | **Yes (Backend only)** |
 | `FRONTEND_URL` | `https://<your-vercel-app>.vercel.app` | No *(exact origin, NO trailing slash)* |
-| `STUDENT_ROLL_NO` | `2500321540179` *(your ABES roll number, returned by `GET /health`)* | No |
+| `STUDENT_ROLL_NO` | `2500321540179` *(example placeholder — replace with the submitter's actual ABES roll number before deploy; returned by `GET /health`)* | No |
 | `HF_API_TOKEN` | `<optional-hugging-face-free-token>` | **Yes (Optional)** |
 
 > **Note:** Render injects `PORT` and `RENDER_GIT_COMMIT` automatically. `backend/src/config/env.js` reads `RENDER_GIT_COMMIT` automatically so `GET /health` returns the live 7-character commit SHA.
@@ -163,3 +163,29 @@ Run through these checks before submission or viva:
    - **Supabase Free:** 500 MB database, 1 GB file storage (well above CampusDrive's 15 MB per-tenant quota), 50,000 MAUs.
    - **Render Free:** 750 instance hours/month (sufficient for 1 web service 24/7), 15-min idle sleep.
    - **Vercel Hobby:** 100 GB bandwidth/month, unlimited static SPA deployments for personal/hackathon use.
+
+---
+
+## Configuration Watch-Outs (Silent Env Fallbacks)
+
+Do not rely solely on a passing build or HTTP `200` on `/health` to confirm production environment variables are wired correctly:
+
+1. **`STUDENT_ROLL_NO` defaults to `"UNSET_ROLL_NO"`:** If unset on Render, `GET /health` still returns HTTP `200` with `{ "roll_no": "UNSET_ROLL_NO", ... }`. Always verify the returned `roll_no` matches your actual roll number.
+2. **Missing Supabase env vars do not fail fast on boot:** The Express server starts even if `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `SUPABASE_SERVICE_ROLE_KEY` are blank, and `/health` + `/api/config` still return `200`. Authenticated requests will then fail at runtime with HTTP `500 INTERNAL_ERROR`.
+3. **`VITE_API_BASE_URL` silently falls back to `http://localhost:4000`:** If omitted in Vercel build settings, the deployed SPA compiles successfully but attempts to call `http://localhost:4000` from users' browsers. Set it explicitly for Production and Preview before building.
+
+---
+
+## Rollback Procedure
+
+1. **Vercel (Frontend SPA):**
+   - Open **Project → Deployments**, find the last known-good production deployment, open its menu (`⋯`), and choose **Instant Rollback / Promote to Production**.
+   - No rebuild is required; traffic switches back immediately. If an env var caused the issue, fix it in **Settings → Environment Variables** and redeploy.
+2. **Render (Backend API):**
+   - Open **Service → Events / Deploys**, select the last healthy deploy, and click **Rollback to this deploy**.
+   - Env var changes are independent of code rollbacks — if bad config (`FRONTEND_URL`, `STUDENT_ROLL_NO`, or Supabase keys) caused the outage, revert the value in **Environment** and let Render restart the service.
+3. **Supabase (Database — Approval Gate Required):**
+   - CampusDrive has **no automated down migrations** in `supabase/migrations/`.
+   - **Require explicit maintainer approval and a database backup/snapshot** before running any DDL change or schema revert.
+   - For Postgres **`42501` (permission denied)** errors, the maintainer should review and execute **only** the idempotent Section 1B `GRANT` block in `supabase/migrations/002_rls_policies.sql` (do **not** drop tables).
+   - For destructive schema reverts, pause writes and restore from the pre-change snapshot/backup or apply a reviewed forward-fix migration.

@@ -27,6 +27,10 @@ export default function SharedLinksPage() {
   const [copiedId, setCopiedId] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  useEffect(() => {
+    setSelectedFileId('');
+  }, [activeTenantId]);
+
   const loadShares = useCallback(async () => {
     if (!token || !activeTenantId) return;
     setLoading(true);
@@ -41,16 +45,17 @@ export default function SharedLinksPage() {
       const fileList = Array.isArray(filesRes?.files) ? filesRes.files : [];
       setShares(shareList);
       setFiles(fileList);
-      if (fileList.length > 0 && !selectedFileId) {
-        setSelectedFileId(fileList[0].id);
-      }
+      setSelectedFileId((prev) => {
+        if (prev && fileList.some((f) => f.id === prev)) return prev;
+        return fileList.length > 0 ? fileList[0].id : '';
+      });
       setNowMs(Date.now());
     } catch (err) {
       setError(err?.message || 'Unable to load shared links.');
     } finally {
       setLoading(false);
     }
-  }, [token, activeTenantId, selectedFileId]);
+  }, [token, activeTenantId]);
 
   useEffect(() => {
     loadShares();

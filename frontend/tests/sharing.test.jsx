@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockSupabase = vi.hoisted(() => ({
   auth: {
@@ -21,6 +21,7 @@ import { AuthProvider } from '../src/context/AuthContext.jsx';
 import { ToastProvider } from '../src/context/ToastContext.jsx';
 import ToastRegion from '../src/components/common/ToastRegion.jsx';
 import ShareLinkModal from '../src/components/sharing/ShareLinkModal.jsx';
+import SharedLinksPage from '../src/pages/SharedLinksPage.jsx';
 import SharePublicPage from '../src/pages/SharePublicPage.jsx';
 import {
   createMockSession,
@@ -32,6 +33,10 @@ describe('ShareLinkModal & SharePublicPage (Mocked Fetch & Timers)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMockSupabase(mockSupabase, createMockSession());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('generates a share link with live countdown, copies URLs, and handles expiration in ShareLinkModal', async () => {
@@ -178,5 +183,140 @@ describe('ShareLinkModal & SharePublicPage (Mocked Fetch & Timers)', () => {
     expect(
       screen.getByText(/Verify that the URL is complete or request a fresh share link/i)
     ).toBeInTheDocument();
+  });
+
+  it('does not call createShareLink again when parent re-renders with a new onShared callback reference while open', async () => {
+    let createCalls = 0;
+    mockFetchRoutes({
+      'POST /api/files/file-stable-1/share': () => {
+        createCalls += 1;
+        return {
+          token: `tok-stable-${createCalls}`,
+          shareUrl: `/s/tok-stable-${createCalls}`,
+          expiresAt: new Date(Date.now() + 600 * 1000).toISOString()
+        };
+      }
+    });
+
+    const file = { id: 'file-stable-1', name: 'stable-doc.pdf' };
+    const firstOnShared = vi.fn();
+    const secondOnShared = vi.fn();
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuthProvider>
+            <ToastRegion />
+            <ShareLinkModal file={file} open onClose={vi.fn()} onShared={firstOnShared} />
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const sharePageInput = await screen.findByLabelText('Share Page URL');
+    expect(sharePageInput.value).toContain('/share/tok-stable-1');
+    expect(createCalls).toBe(1);
+    expect(firstOnShared).toHaveBeenCalledTimes(1);
+
+    // Re-render parent with a brand-new onShared function identity while modal stays open
+    rerender(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuthProvider>
+            <ToastRegion />
+            <ShareLinkModal file={file} open onClose={vi.fn()} onShared={secondOnShared} />
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(createCalls).toBe(1);
+    expect(secondOnShared).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Share Page URL').value).toContain('/share/tok-stable-1');
+  });
+
+  it('fetches shares and files once on mount in SharedLinksPage and does not refetch on file dropdown change', async () => {
+    let sharesCalls = 0;
+    let filesCalls = 0;
+
+    mockFetchRoutes({
+      'GET /api/tenants/tenant-gdg/shares': () => {
+        sharesCalls += 1;
+        return {
+          shares: [
+            {
+              id: 'share-1',
+              token: 'tok-active-1',
+              fileId: 'file-a',
+              fileName: 'charter.pdf',
+              mimeType: 'application/pdf',
+              versionNumber: 1,
+              sizeBytes: 102400,
+              expiresAt: new Date(Date.now() + 9 * 60 * 1000).toISOString(),
+              isExpired: false,
+              revokedAt: null,
+              downloadCount: 1,
+              createdAt: new Date().toISOString(),
+              shareUrl: 'http://localhost:4000/s/tok-active-1'
+            }
+          ]
+        };
+      },
+      'GET /api/files': () => {
+        filesCalls += 1;
+        return {
+          files: [
+            {
+              id: 'file-a',
+              name: 'charter.pdf',
+              extension: 'pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 102400,
+              currentVersionNumber: 1
+            },
+            {
+              id: 'file-b',
+              name: 'poster.png',
+              extension: 'png',
+              mimeType: 'image/png',
+              sizeBytes: 204800,
+              currentVersionNumber: 1
+            }
+          ]
+        };
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/shares']}>
+        <ToastProvider>
+          <AuthProvider>
+            <ToastRegion />
+            <SharedLinksPage />
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const fileSelect = await screen.findByLabelText(/Generate \d+-minute share link for a file/i);
+    await waitFor(() => {
+      expect(fileSelect).toHaveValue('file-a');
+    });
+    expect(sharesCalls).toBe(1);
+    expect(filesCalls).toBe(1);
+
+    fireEvent.change(fileSelect, { target: { value: 'file-b' } });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(fileSelect).toHaveValue('file-b');
+    expect(sharesCalls).toBe(1);
+    expect(filesCalls).toBe(1);
   });
 });

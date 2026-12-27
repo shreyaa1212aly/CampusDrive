@@ -203,4 +203,77 @@ describe('Version History & Restoration (Mocked Fetch)', () => {
     });
     expect(screen.getByText('Current')).toBeInTheDocument();
   });
+
+  it('does not refetch listFiles when changing the selected file in VersionsPage dropdown', async () => {
+    const file2Id = 'file-ver-202';
+    let listFilesCalls = 0;
+
+    mockFetchRoutes({
+      'GET /api/files': () => {
+        listFilesCalls += 1;
+        return {
+          files: [
+            {
+              id: FILE_ID,
+              name: 'project-proposal.pdf',
+              currentVersionNumber: 4,
+              sizeBytes: 40960
+            },
+            {
+              id: file2Id,
+              name: 'architecture-notes.pdf',
+              currentVersionNumber: 1,
+              sizeBytes: 12288
+            }
+          ]
+        };
+      },
+      [`GET /api/files/${FILE_ID}/versions`]: {
+        file: { id: FILE_ID, name: 'project-proposal.pdf' },
+        versions: INITIAL_VERSIONS.slice(0, 3)
+      },
+      [`GET /api/files/${file2Id}/versions`]: {
+        file: { id: file2Id, name: 'architecture-notes.pdf' },
+        versions: [
+          {
+            id: 'ver-arch-1',
+            versionNumber: 1,
+            isCurrent: true,
+            sizeBytes: 12288,
+            sha256Hash: 'aaaa5555bbbb6666',
+            uploadedByEmail: 'lead@abes.ac.in',
+            createdAt: '2026-03-04T12:00:00.000Z',
+            restoredFromVersion: null
+          }
+        ]
+      }
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/files/${FILE_ID}/versions`]}>
+        <ToastProvider>
+          <AuthProvider>
+            <ToastRegion />
+            <Routes>
+              <Route path="/files/:fileId/versions" element={<VersionsPage />} />
+            </Routes>
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const selector = await screen.findByLabelText(/Select workspace file/i);
+    await waitFor(() => {
+      expect(screen.getByText('v4')).toBeInTheDocument();
+    });
+    expect(listFilesCalls).toBe(1);
+
+    fireEvent.change(selector, { target: { value: file2Id } });
+
+    await waitFor(() => {
+      expect(screen.getByText('v1')).toBeInTheDocument();
+    });
+    expect(selector).toHaveValue(file2Id);
+    expect(listFilesCalls).toBe(1);
+  });
 });

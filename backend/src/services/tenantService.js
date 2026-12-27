@@ -35,12 +35,6 @@ function isMissingColumnError(error, columnName) {
   return error.code === '42703' || (msg.includes(columnName.toLowerCase()) && msg.includes('column'));
 }
 
-function isNotNullColumnError(error, columnName) {
-  if (!error) return false;
-  const msg = String(error.message || '').toLowerCase();
-  return error.code === '23502' && msg.includes(columnName.toLowerCase());
-}
-
 function formatTenant(row, includeInviteCode = false) {
   return {
     id: row.id,
@@ -256,18 +250,11 @@ export function createTenantService(supabaseAdminProvider = getSupabaseAdmin) {
         slug,
         type: normalizedType,
         invite_code: inviteCode,
-        quota_bytes: SYSTEM_CONFIG.TENANT_QUOTA_BYTES
+        quota_bytes: SYSTEM_CONFIG.TENANT_QUOTA_BYTES,
+        created_by: userId
       };
 
-      let result = await supabaseAdmin.from('tenants').insert(basePayload).select().single();
-
-      if (result.error && isNotNullColumnError(result.error, 'created_by')) {
-        result = await supabaseAdmin
-          .from('tenants')
-          .insert({ ...basePayload, created_by: userId })
-          .select()
-          .single();
-      }
+      const result = await supabaseAdmin.from('tenants').insert(basePayload).select().single();
 
       if (!result.error) {
         tenantRow = result.data;

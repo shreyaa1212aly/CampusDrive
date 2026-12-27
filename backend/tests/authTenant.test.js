@@ -31,6 +31,7 @@ function createMockSupabase() {
   };
 
   let idCounter = 1;
+  let tenantInsertCalls = 0;
   const nextUuid = () => {
     const hex = String(idCounter++).padStart(12, '0');
     return `aaaaaaaa-aaaa-4aaa-8aaa-${hex}`;
@@ -75,12 +76,24 @@ function createMockSupabase() {
             ...(table === 'usage_snapshots' ? { recorded_at: now } : {}),
             ...item
           };
+          if (table === 'tenants') {
+            tenantInsertCalls += 1;
+            if (!row.created_by) {
+              return { __notNullError: true };
+            }
+          }
           if (table === 'tenants' && db.tenants.some((t) => t.invite_code === row.invite_code)) {
             return { __dupError: true };
           }
           db[table].push(row);
           return row;
         });
+        if (inserted.some((r) => r.__notNullError)) {
+          return {
+            data: null,
+            error: { code: '23502', message: 'null value in column "created_by" violates not-null constraint' }
+          };
+        }
         if (inserted.some((r) => r.__dupError)) {
           return { data: null, error: { code: '23505', message: 'duplicate key value' } };
         }
@@ -150,6 +163,7 @@ function createMockSupabase() {
 
   return {
     db,
+    getTenantInsertCalls: () => tenantInsertCalls,
     auth: {
       async getUser(token) {
         const user = tokenMap[token];
@@ -264,8 +278,27 @@ test('Wave 1 auth, tenant creation, invite join, RBAC, and cross-tenant IDOR iso
     assert.equal(created.status, 201);
     assert.equal(created.data.membership.role, 'owner');
     assert.ok(created.data.tenant.inviteCode);
+    assert.equal(srv.mockSupabase.getTenantInsertCalls(), 1);
+    assert.equal(srv.mockSupabase.db.tenants[0].created_by, USER_A.id);
     const tenantId = created.data.tenant.id;
     const inviteCode = created.data.tenant.inviteCode;
+
+    // 3b. Empty and invalid invite codes rejected with INVALID_INVITE_CODE
+    const emptyInvite = await requestJson(srv.baseUrl, '/api/tenants/join', {
+      method: 'POST',
+      token: 'token-b',
+      body: { inviteCode: '   ' }
+    });
+    assert.equal(emptyInvite.status, 400);
+    assert.equal(emptyInvite.data.code, 'INVALID_INVITE_CODE');
+
+    const badInvite = await requestJson(srv.baseUrl, '/api/tenants/join', {
+      method: 'POST',
+      token: 'token-b',
+      body: { inviteCode: 'NOPE1234' }
+    });
+    assert.equal(badInvite.status, 404);
+    assert.equal(badInvite.data.code, 'INVALID_INVITE_CODE');
 
     // 4. Member joins using invite code and gets 'member' role (inviteCode hidden from member)
     const joined = await requestJson(srv.baseUrl, '/api/tenants/join', {
@@ -276,6 +309,22 @@ test('Wave 1 auth, tenant creation, invite join, RBAC, and cross-tenant IDOR iso
     assert.equal(joined.status, 200);
     assert.equal(joined.data.membership.role, 'member');
     assert.equal(joined.data.tenant.inviteCode, null);
+
+    // 4b. Duplicate join returns alreadyMember: true without duplicating tenant_members row
+    const duplicateJoin = await requestJson(srv.baseUrl, '/api/tenants/join', {
+      method: 'POST',
+      token: 'token-b',
+      body: { inviteCode }
+    });
+    assert.equal(duplicateJoin.status, 200);
+    assert.equal(duplicateJoin.data.alreadyMember, true);
+    assert.equal(duplicateJoin.data.membership.role, 'member');
+    assert.equal(
+      srv.mockSupabase.db.tenant_members.filter(
+        (m) => m.tenant_id === tenantId && m.user_id === USER_B.id
+      ).length,
+      1
+    );
 
     // 5. Cross-tenant IDOR rejection: outsider cannot view usage or activity
     const outsiderUsage = await requestJson(srv.baseUrl, `/api/tenants/${tenantId}/usage`, {
@@ -315,6 +364,15 @@ test('Wave 1 auth, tenant creation, invite join, RBAC, and cross-tenant IDOR iso
     assert.equal(ownerRegen.status, 200);
     assert.ok(ownerRegen.data.inviteCode);
     assert.notEqual(ownerRegen.data.inviteCode, inviteCode);
+
+    // 7b. Old invite code is rejected after regeneration
+    const staleInvite = await requestJson(srv.baseUrl, '/api/tenants/join', {
+      method: 'POST',
+      token: 'token-outsider',
+      body: { inviteCode }
+    });
+    assert.equal(staleInvite.status, 404);
+    assert.equal(staleInvite.data.code, 'INVALID_INVITE_CODE');
 
     // 8. Member & owner can read usage and activity for their own tenant
     const usageRes = await requestJson(srv.baseUrl, `/api/tenants/${tenantId}/usage`, {

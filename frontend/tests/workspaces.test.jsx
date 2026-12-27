@@ -150,7 +150,7 @@ describe('Workspace Creation, Joining & Switcher (Mocked Supabase & Fetch)', () 
         if (inviteCode === 'BADCODE1') {
           return {
             status: 404,
-            body: { error: 'Invite code not found.', code: 'INVITE_NOT_FOUND' }
+            body: { error: 'Invite code not found.', code: 'INVALID_INVITE_CODE' }
           };
         }
         const joinedTenant = {

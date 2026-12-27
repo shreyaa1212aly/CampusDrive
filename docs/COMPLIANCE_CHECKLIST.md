@@ -3,7 +3,7 @@
 Maps every requirement from **Cloud Hackathon 2026 — Problem 3: CampusDrive** (Pages 1–3) to exact repository files and honest verification status.
 
 > **Honesty & Verification Legend:**
-> - **Verified (Mocked):** Covered by automated backend (`node --test`: 9/9 passing), frontend (`vitest`: 36/36 passing across 9 files), and Playwright Edge E2E (`14/14` passing against mocked API/Auth) test suites using mocked Supabase/fetch clients, plus production bundle verification (`vite build`).
+> - **Verified (Mocked):** Covered by automated backend (`node --test`: 9/9 passing) and frontend (`vitest`: 39/39 passing across 9 files) test suites using mocked Supabase/fetch clients, plus production bundle verification (`vite build`). Playwright Edge E2E suite (`e2e/campusdrive.spec.js`, 14 mocked tests against `e2e/mockServer.js`) is prepared in-repo.
 > - **Verified (Code / Static):** Confirmed directly in repository source, SQL migrations, exported architecture artifacts, or CI configuration.
 > - **Blocked (`42501` DB Grants):** Live Supabase signup/email confirmation is verified, but live DB/API queries remain blocked by Postgres `42501` until `GRANT` statements in `002_rls_policies.sql` are run in Supabase SQL Editor.
 > - **Pending Live Deployment:** Requires live Render and Vercel provisioning, GitHub repo URL, and Demo Video URL (not yet deployed/submitted).

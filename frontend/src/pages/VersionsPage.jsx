@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FolderOpen, History } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -14,11 +14,16 @@ export default function VersionsPage() {
   const navigate = useNavigate();
   const { token, activeTenantId, systemConfig } = useAuth();
   const selectId = useId();
+  const routeFileIdRef = useRef(routeFileId);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [files, setFiles] = useState([]);
   const [selectedFileId, setSelectedFileId] = useState(routeFileId || '');
+
+  useEffect(() => {
+    routeFileIdRef.current = routeFileId;
+  }, [routeFileId]);
 
   const loadFiles = useCallback(async () => {
     if (!token || !activeTenantId) return;
@@ -30,29 +35,30 @@ export default function VersionsPage() {
       const list = Array.isArray(res?.files) ? res.files : [];
       setFiles(list);
 
-      if (routeFileId && list.some((f) => f.id === routeFileId)) {
-        setSelectedFileId(routeFileId);
-      } else if (list.length > 0 && !list.some((f) => f.id === selectedFileId)) {
-        setSelectedFileId(list[0].id);
-      } else if (list.length === 0) {
-        setSelectedFileId('');
-      }
+      const currentRouteFileId = routeFileIdRef.current;
+      setSelectedFileId((prev) => {
+        if (currentRouteFileId && list.some((f) => f.id === currentRouteFileId)) {
+          return currentRouteFileId;
+        }
+        if (prev && list.some((f) => f.id === prev)) {
+          return prev;
+        }
+        return list.length > 0 ? list[0].id : '';
+      });
     } catch (err) {
       setError(err?.message || 'Unable to load workspace files.');
     } finally {
       setLoading(false);
     }
-  }, [token, activeTenantId, routeFileId, selectedFileId]);
+  }, [token, activeTenantId]);
 
   useEffect(() => {
     loadFiles();
   }, [loadFiles]);
 
   useEffect(() => {
-    if (routeFileId) {
-      setSelectedFileId(routeFileId);
-    }
-  }, [routeFileId]);
+    setSelectedFileId(routeFileId || '');
+  }, [routeFileId, activeTenantId]);
 
   const selectedFile = useMemo(
     () => files.find((f) => f.id === selectedFileId) ?? null,
