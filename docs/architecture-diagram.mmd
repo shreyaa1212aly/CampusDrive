@@ -1,0 +1,42 @@
+%%{init: {'theme': 'dark', 'themeVariables': {'fontFamily': 'Segoe UI, Inter, Arial, sans-serif', 'fontSize': '14px', 'darkMode': true, 'background': '#060913', 'primaryColor': '#0f172a', 'primaryTextColor': '#f8fafc', 'primaryBorderColor': '#38bdf8', 'lineColor': '#94a3b8', 'secondaryColor': '#1e293b', 'tertiaryColor': '#0b1224', 'clusterBkg': '#0b1224', 'clusterBorder': '#38bdf8', 'titleColor': '#f8fafc'}}}%%
+flowchart TB
+  subgraph Client["Client Layer - Vercel Hobby (Edge CDN / Static SPA)"]
+    Browser["User Browser - React 19 + Vite SPA (vercel.json)"]
+    PublicUser["Anonymous Recipient Browser (/share/:token or /s/:token)"]
+  end
+
+  subgraph Backend["Application Layer - Render Free (Stateless Node.js 22 PaaS)"]
+    API["Express API Server (backend/src/app.js)"]
+    Health["GET /health and GET /api/config (systemConfig.js)"]
+    AuthMW["Auth Middleware (requireAuth - Bearer JWT)"]
+    TenantMW["Tenant Middleware (requireTenantMember - X-Tenant-Id)"]
+    MemUpload["Multer memoryStorage() + Magic-Byte Validator + SHA-256 Hash"]
+    Services["Stateless Services (tenant, file, version, share, storage, activity)"]
+  end
+
+  subgraph Supabase["Managed Cloud Platform - Supabase Free (DBaaS / IDaaS / Object Storage)"]
+    SupaAuth["Supabase Auth (JWT Identity Provider)"]
+    SupaDB["Supabase PostgreSQL (8 Tables + Non-Recursive RLS + Atomic RPCs)"]
+    SupaStorage["Private Supabase Storage Bucket: campusdrive-vault"]
+  end
+
+  Browser -->|"HTTPS + Bearer JWT + X-Tenant-Id"| API
+  PublicUser -->|"HTTPS GET /s/:token and /s/:token/meta"| API
+
+  API --> Health
+  API --> AuthMW
+  AuthMW -->|"Verify JWT via getUser(token)"| SupaAuth
+  AuthMW --> TenantMW
+  TenantMW -->|"Verify membership in tenant_members"| SupaDB
+  TenantMW --> MemUpload
+  MemUpload --> Services
+
+  Services -->|"RPC: quota check, version prune, delete reclaim"| SupaDB
+  Services -->|"Upload buffer, delete unreferenced blobs, 60s signed URLs"| SupaStorage
+
+  Browser -.->|"Direct browser download/preview via 60s Signed URL"| SupaStorage
+  PublicUser -.->|"302 Redirect to 60s Signed URL (or 410 SHARE_EXPIRED)"| SupaStorage
+
+  style Client fill:#0b1224,stroke:#38bdf8,stroke-width:1.5px,color:#f8fafc
+  style Backend fill:#0b1224,stroke:#6366f1,stroke-width:1.5px,color:#f8fafc
+  style Supabase fill:#0b1224,stroke:#a855f7,stroke-width:1.5px,color:#f8fafc

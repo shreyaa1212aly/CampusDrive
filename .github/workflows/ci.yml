@@ -1,0 +1,62 @@
+name: CampusDrive CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    name: Secret Scan, Backend Tests & Frontend Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Secret & environment hygiene check
+        run: |
+          set -euo pipefail
+
+          tracked_env=$(git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$' || true)
+          if [ -n "$tracked_env" ]; then
+            echo "ERROR: Tracked .env file(s) detected in Git:"
+            echo "$tracked_env"
+            exit 1
+          fi
+
+          if grep -rnE 'service_role|SUPABASE_SERVICE_ROLE_KEY' frontend/src/; then
+            echo "ERROR: Forbidden service_role reference detected inside frontend/src/!"
+            exit 1
+          fi
+
+          echo "Secret & environment hygiene check passed."
+
+      - name: Install backend and frontend dependencies
+        run: npm run install:all
+
+      - name: Run backend tests
+        run: npm run test:backend
+
+      - name: Build frontend
+        run: npm run build:frontend
+
+      - name: Run frontend tests (if test files exist)
+        run: |
+          if find frontend -path '*/node_modules' -prune -o -path '*/dist' -prune -o \( -name '*.test.*' -o -name '*.spec.*' \) -print -quit | grep -q .; then
+            npm run test:frontend --if-present
+          else
+            echo "No frontend test files found yet; skipping vitest run."
+          fi

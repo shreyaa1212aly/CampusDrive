@@ -1,0 +1,35 @@
+# Render Blueprint for CampusDrive Backend (Cloud Hackathon 2026 — Problem 3)
+# Zero-cost Free Tier: Stateless Node.js Web Service ONLY.
+# NOTE: Do NOT add a Render Postgres database here — Render Free Postgres expires
+# after 30 days. CampusDrive uses Supabase Free Postgres + Auth + Storage instead.
+# PORT and RENDER_GIT_COMMIT are automatically injected by Render at runtime.
+
+services:
+  - type: web
+    name: campusdrive-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_STORAGE_BUCKET
+        value: campusdrive-vault
+      - key: HF_SUMMARY_MODEL
+        value: facebook/bart-large-cnn
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: STUDENT_ROLL_NO
+        sync: false
+      - key: HF_API_TOKEN
+        sync: false
